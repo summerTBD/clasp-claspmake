@@ -1,0 +1,75 @@
+name: windows
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  smoke:
+    runs-on: windows-2022
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Checkout clasp compiler
+        uses: actions/checkout@v4
+        with:
+          repository: summerTBD/clasp
+          path: _deps/clasp
+
+      - name: Install LLVM 23.1.7 (official Windows package)
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $url = 'https://github.com/llvm/llvm-project/releases/download/llvmorg-23.1.7/clang+llvm-23.1.7-x86_64-pc-windows-msvc.tar.xz'
+          $archive = Join-Path $env:RUNNER_TEMP 'llvm23.tar.xz'
+          curl.exe -L --retry 3 --fail -o $archive $url
+          $dest = Join-Path $env:RUNNER_TEMP 'llvm23'
+          New-Item -ItemType Directory -Force -Path $dest | Out-Null
+          $seven = 'C:\Program Files\7-Zip\7z.exe'
+          & $seven x $archive "-o$dest" -y | Out-Null
+          if ($LASTEXITCODE -ne 0) { throw '7z failed to decompress xz' }
+          $tar = Get-ChildItem $dest -Filter '*.tar' | Select-Object -First 1
+          & $seven x $tar.FullName "-o$dest" -y | Out-Null
+          if ($LASTEXITCODE -ne 0) { throw '7z failed to extract tar' }
+          Remove-Item -LiteralPath $tar.FullName -Force
+          $root = Get-ChildItem $dest -Directory | Select-Object -First 1
+          "LLVM_ROOT=$($root.FullName)" | Out-File -Append -FilePath $env:GITHUB_ENV -Encoding utf8
+          "CLASP_CLANG=$($root.FullName)\bin\clang.exe" | Out-File -Append -FilePath $env:GITHUB_ENV -Encoding utf8
+          "$($root.FullName)\bin" | Out-File -Append -FilePath $env:GITHUB_PATH -Encoding utf8
+
+      - name: Build clasp (LLVM only)
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $src = Join-Path $env:GITHUB_WORKSPACE '_deps\clasp'
+          $llvmDir = Join-Path $env:LLVM_ROOT 'lib\cmake\llvm'
+          $clangxx = Join-Path $env:LLVM_ROOT 'bin\clang++.exe'
+          cmake -S $src -B "$src\work\api-build-win" -G Ninja `
+            -DCLASP_WITH_MLIR=OFF -DLLVM_DIR="$llvmDir" -DCMAKE_BUILD_TYPE=Release `
+            -DCMAKE_CXX_COMPILER="$clangxx"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cmake --build "$src\work\api-build-win" --parallel
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          Copy-Item "$src\work\api-build-win\clasp.exe" "$src\clasp.exe" -Force
+          if (-not (Test-Path "$src\clasp.exe")) { throw 'clasp.exe not produced' }
+
+      - name: Build clasp implementation of claspmake
+        shell: pwsh
+        env:
+          CLASP_ROOT: ${{ github.workspace }}\_deps\clasp
+          CLASP: ${{ github.workspace }}\_deps\clasp\clasp.exe
+        run: pwsh -NoProfile -File build.ps1
+
+      - name: Own regression tests
+        shell: pwsh
+        env:
+          CLASP_ROOT: ${{ github.workspace }}\_deps\clasp
+          CLASP: ${{ github.workspace }}\_deps\clasp\clasp.exe
+        run: pwsh -NoProfile -File tests/run.ps1
+
+      - name: Compatibility tests (C++ reference black-box suite)
+        shell: pwsh
+        env:
+          CLASP_ROOT: ${{ github.workspace }}\_deps\clasp
+          CLASP: ${{ github.workspace }}\_deps\clasp\clasp.exe
+        run: pwsh -NoProfile -File tests/compat.ps1

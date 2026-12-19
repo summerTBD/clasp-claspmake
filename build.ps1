@@ -1,7 +1,7 @@
 # Build the clasp-based claspmake M1 on Windows.
 $ErrorActionPreference = 'Stop'
 $root = $PSScriptRoot
-$claspRoot = Join-Path (Split-Path -Parent $root) 'clasp'
+$claspRoot = if ($env:CLASP_ROOT) { $env:CLASP_ROOT } else { Join-Path (Split-Path -Parent $root) 'clasp' }
 $clasp = if ($env:CLASP) { $env:CLASP } else { Join-Path $claspRoot 'clasp.exe' }
 $clang = if ($env:CLASP_CLANG) { $env:CLASP_CLANG }
          else { 'E:\Dev_Evens\_LLVM\clang+llvm-23.1.7-x86_64-pc-windows-msvc\bin\clang.exe' }
