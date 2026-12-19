@@ -78,7 +78,7 @@ if (Test-Path (Join-Path $easedit 'Claspfile')) {
 }
 
 $one = 'D:\ACM\__clasp\_1'
-if (Test-Path (Join-Path $one 'Claspfile')) {
+if ($IsWindows -and (Test-Path (Join-Path $one 'Claspfile'))) {
     $r = Invoke-Tool $one @('--list')
     Check 'one_list' ($r.Code -eq 0 -and $r.Out -match 'name = _1' -and $r.Out -match 'run\s+task' -and $r.Out -match 'deps: build' -and $r.Out -match 'build\s+package' -and $r.Out -match 'outputs: bin/_1\.exe') "code=$($r.Code) out=$($r.Out)"
 }
