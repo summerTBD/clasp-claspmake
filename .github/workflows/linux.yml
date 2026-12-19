@@ -1,0 +1,49 @@
+name: linux
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  smoke:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Checkout clasp compiler
+        uses: actions/checkout@v4
+        with:
+          repository: summerTBD/clasp
+          path: _deps/clasp
+
+      - name: Install LLVM 23 and build tools
+        run: |
+          wget -qO- https://apt.llvm.org/llvm.sh | sudo bash -s 23
+          sudo apt-get install -y llvm-23-dev clang-23 lld-23 cmake ninja-build build-essential
+          sudo ln -sf /usr/lib/llvm-23/bin/clang /usr/local/bin/clang
+          sudo ln -sf /usr/lib/llvm-23/bin/clang++ /usr/local/bin/clang++
+
+      - name: Build clasp for Linux
+        env:
+          LLVM_DIR: /usr/lib/llvm-23/lib/cmake/llvm
+          CLASP_CLANG: /usr/lib/llvm-23/bin/clang
+        run: sh _deps/clasp/tools/build-linux.sh
+
+      - name: Build clasp implementation of claspmake
+        env:
+          CLASP_ROOT: ${{ github.workspace }}/_deps/clasp
+          CLASP: ${{ github.workspace }}/_deps/clasp/clasp
+          CLASP_CLANG: /usr/lib/llvm-23/bin/clang
+        run: sh build-linux.sh
+
+      - name: Own regression tests
+        env:
+          CLASP: ${{ github.workspace }}/_deps/clasp/clasp
+          CLASP_CLANG: /usr/lib/llvm-23/bin/clang
+        run: pwsh -NoProfile -File tests/run.ps1
+
+      - name: Compatibility tests (C++ reference black-box suite)
+        env:
+          CLASP: ${{ github.workspace }}/_deps/clasp/clasp
+          CLASP_CLANG: /usr/lib/llvm-23/bin/clang
+        run: pwsh -NoProfile -File tests/compat.ps1

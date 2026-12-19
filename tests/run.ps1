@@ -5,7 +5,7 @@ param(
 $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent $PSScriptRoot
 if (-not $Exe) {
-    $Exe = Join-Path $root 'bin\claspmake.exe'
+    $Exe = Join-Path $root 'bin/claspmake.exe'
     if (-not (Test-Path $Exe)) { $Exe = Join-Path $root 'bin/claspmake' }
 }
 if (-not (Test-Path $Exe)) { throw "claspmake_clsp binary not found: $Exe (run build.ps1 or build-linux.sh)" }
@@ -294,7 +294,8 @@ func main() -> int {
     return 0;
 }
 '@
-Write-Text (Join-Path $d 'Claspfile') @'
+$runHello = if ($IsWindows) { 'bin\hello.exe' } else { 'bin/hello.exe' }
+$pkgManifest = @'
 [package]
 name = "hello"
 output = "bin/hello.exe"
@@ -304,12 +305,11 @@ postbuild = ["post"]
 run = @pwsh -NoProfile -File append.ps1
 
 [task.run]
-run = bin\hello.exe
+run = RUN_HELLO
 '@
-$hello = Join-Path $d 'bin\hello.exe'
-if (-not $IsWindows) { $hello = Join-Path $d 'bin/hello.exe' }
+Write-Text (Join-Path $d 'Claspfile') $pkgManifest.Replace('RUN_HELLO', $runHello)
+$hello = Join-Path (Join-Path $d 'bin') 'hello.exe'
 $r = Invoke-Tool $d @()
-if (-not (Test-Path -LiteralPath $hello) -and $IsWindows) { $hello = Join-Path $d 'bin/hello.exe' }
 Check 'package_build' ($r.Code -eq 0 -and (Test-Path -LiteralPath $hello)) "code=$($r.Code) out=$($r.Out)"
 $runOut = if (Test-Path -LiteralPath $hello) { & $hello | Out-String } else { '' }
 Check 'package_output_runs' ($runOut.Trim() -eq 'ok') "runOut=$runOut"

@@ -4,3 +4,4 @@ bin/
 *.i
 *.imp
 tests/work/
+_deps/
