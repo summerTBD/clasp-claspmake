@@ -1,0 +1,45 @@
+#pragma once
+/* claspmake (clasp implementation) — include merging (M3). */
+
+func cp_process_includes(var m: ref CpManifest, const root: ref char, var err: ref String) -> int {
+    var seen: Vec<String>;
+    seen.init(8);
+    var idx: long = 0;
+    while (idx < m.includes.len()) {
+        var inc: CpInclude = m.includes.get(idx);
+        idx = idx + 1;
+        var resolved: String;
+        resolved.init(256);
+        if (cp_expand_value(inc.raw.cstr(), m, root, 0, ref(resolved), err) == 0) {
+            err.clear();
+            err.append_cstr("include '");
+            err.append_cstr(inc.raw.cstr());
+            err.append_cstr("': expansion failed");
+            return 0;
+        }
+        var p: String;
+        p.init(512);
+        if (cp_is_abs(resolved.cstr()) != 0) { p.set(resolved.cstr()); }
+        else { cp_path_join(inc.base.cstr(), resolved.cstr(), ref(p)); }
+        if (cp_is_abs(p.cstr()) == 0) {
+            var cwdbuf: char[4096];
+            if (cm_getcwd(cwdbuf, 4096) == 0) {
+                var cwd_s: String;
+                cwd_s.init(256);
+                cwd_s.set(cwdbuf);
+                var absp: String;
+                absp.init(512);
+                cp_path_join(cwd_s.cstr(), p.cstr(), ref(absp));
+                p.set(absp.cstr());
+            }
+        }
+        if (cp_vec_contains(ref(seen), p.cstr()) != 0) { continue; }
+        cp_add_unique(ref(seen), p.cstr());
+        if (cm_path_exists(p.cstr()) == 0) {
+            cp_set_err(err, "cannot open included file", p.cstr());
+            return 0;
+        }
+        if (cp_parse_manifest(p.cstr(), m, err) == 0) { return 0; }
+    }
+    return 1;
+}

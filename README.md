@@ -3,7 +3,7 @@
 用 clasp 重写 [claspmake](../claspmake/README.md) 的自举项目。目标：同一套 Claspfile 语义和
 53 项黑盒测试，先在 Windows 跑通，再在 Linux CI 用 clasp 版替换 C++ 参考实现。
 
-## 当前状态：M2（图 + 增量构建可用，48 项测试通过）
+## 当前状态：M3（已对齐 C++ 参考实现，53 / 53 黑盒测试通过）
 
 已完成：
 
@@ -29,10 +29,18 @@
   - 编译器发现：`CLASP` 环境变量/邻近目录/PATH；直接用 argv spawn 调 clasp；
   - 内置 clean fallback（package 输出、`package.ll`、所有 target outputs）。
 
+- M3 已完成：
+  - `[rule.PATTERN]` 模式规则：`%` 匹配与 stem 替换、按声明顺序找可行规则、
+    递归链式生成（如 `%.out` ← `%.mid` ← `%.src`）、已有中间文件按 mtime 复查；
+  - 自动变量 `$@ $< $^ $* $| $$`（shell 与 argv recipe 都支持，未知 `$...` 留给 shell）；
+  - 自动变量顺序：显式 target 的 `inputs` 在前、依赖目标 output/名字在后；pattern 节点按规则 inputs；
+  - include 合并：顶层 `include` / `[include] files` 相对当前清单目录解析、变量/--var 展开、
+    递归加载、绝对路径去重、CLI `--var` 覆盖 include 中的同名变量；
+  - pattern 目标也可作为 CLI goal 现场实例化；解析/依赖错误文案对齐 C++ 版；
+  - `--version` 输出 `claspmake 0.3.0`，可直接用 C++ 版的黑盒测试套件验收。
+
 尚未实现（后续里程碑）：
 
-- M3：模式规则、自动变量、order-only、include 合并、`[package]` 预/后构建，跑通 C++ 版
-  **53 / 53** 黑盒测试（order-only/pre/post 已做，规则实例化、自动变量、include 合并待做）；
 - M4：Linux CI 用 clasp 版重跑 53 项并实际构建 Easedit / `_1`，双轨后切换默认实现。
 
 ## 构建与测试
@@ -58,8 +66,10 @@ pwsh -NoProfile -File tests/run.ps1
 .\bin\claspmake.exe -C ..\Easedit --list
 ```
 
-当前 M2 测试 **48 / 48** 通过（变量展开/--var、任务拓扑、环检测、mtime 增量、
-三类 recipe、`[package]` 编译/增量/postbuild/clean/run、`-k`、错误路径等）。
+当前两套测试均通过：
+
+- C++ 版兼容黑盒套件（`..\claspmake\tests\run.ps1 -Exe bin\claspmake.exe`）：**53 / 53**；
+- `claspmake_clsp` 自有回归（`tests/run.ps1`）：**48 / 48**。
 
 ## 文件
 
@@ -70,11 +80,13 @@ src/util.clsp       字符串 trim/unquote/parse_array/路径/括号扫描
 src/parser.clsp     Claspfile 逐行解析
 src/expand.clsp     变量展开与 link 拼接
 src/graph.clsp      package 目标、依赖图解析、clean、编译器查找
+src/include.clsp    include 递归合并
+src/pattern.clsp    模式规则实例化 + 自动变量
 src/build.clsp      CpOptions、recipe 执行、DFS 构建引擎
 src/list.clsp       --list 输出
 Claspfile           bootstrap 任务（build/test）
 build.ps1 / build-linux.sh
-tests/run.ps1       M2 回归（48 项）
+tests/run.ps1       自有回归（48 项）；另用 ..\claspmake\tests\run.ps1 -Exe 跑兼容 53 项
 ```
 
 设计沿用 C++ 版：普通 class/vec/String，C ABI OS 层只用 `std/os.clsp` 的平面函数，

@@ -12,7 +12,7 @@ func cp_print_vec(const v: ref Vec<String>) -> void {
 }
 
 func cp_print_manifest(const manifest_path: ref char, var m: ref CpManifest) -> void {
-    printf("clasp-claspmake 0.2.0-m2\n");
+    printf("claspmake 0.3.0\n");
     printf("manifest: %s\n", manifest_path);
 
     if (m.has_package != 0) {

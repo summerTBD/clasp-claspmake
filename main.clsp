@@ -9,6 +9,8 @@ package claspmake;
 #include "src/util.clsp"
 #include "src/parser.clsp"
 #include "src/expand.clsp"
+#include "src/include.clsp"
+#include "src/pattern.clsp"
 #include "src/graph.clsp"
 #include "src/build.clsp"
 #include "src/list.clsp"
@@ -41,7 +43,7 @@ func cp_find_manifest(var manifest: ref String, var err: ref String) -> int {
 }
 
 func cp_print_help() -> void {
-    printf("clasp-claspmake 0.2.0-m2 — claspmake rewritten in clasp (M2: graph + incremental build)\n");
+    printf("claspmake 0.3.0 — clasp implementation (M3: graph + incremental build)\n");
     printf("usage: claspmake_clsp [options] [goal ...]\n");
     printf("  -f, --file FILE      use FILE as manifest\n");
     printf("  -C, --directory DIR  change directory before reading the manifest\n");
@@ -85,7 +87,7 @@ func main(const argc: int, const argv: ref ref char) -> int {
             cp_print_help();
             return 0;
         } else if (strcmp(a, "--version") == 0) {
-            printf("clasp-claspmake 0.2.0-m2\n");
+            printf("claspmake 0.3.0\n");
             return 0;
         } else if (strcmp(a, "--list") == 0) {
             opt.show_list = 1;
@@ -188,6 +190,18 @@ func main(const argc: int, const argv: ref ref char) -> int {
         }
     }
 
+    if (cp_process_includes(ref(m), root.cstr(), ref(err)) == 0) {
+        printf("claspmake: %s\n", err.cstr());
+        return 2;
+    }
+    /* Included files may define/override vars too; CLI --var wins again. */
+    oi = 0;
+    while (oi < opt.overrides.len()) {
+        var ov2: CpVar = opt.overrides.get(oi);
+        cp_set_var(ref(m), ov2.key.cstr(), ov2.value.cstr());
+        oi = oi + 1;
+    }
+
     if (cp_finalize_manifest(ref(m), root.cstr(), ref(err)) == 0) {
         printf("claspmake: %s\n", err.cstr());
         return 2;
@@ -239,6 +253,17 @@ func main(const argc: int, const argv: ref ref char) -> int {
         if (strcmp(only.cstr(), "clean") == 0) {
             return cp_do_clean(ref(m));
         }
+    }
+
+    /* Goals not declared explicitly may be synthesized by pattern rules. */
+    gi = 0;
+    while (gi < goals.len()) {
+        var g1: String = goals.get(gi);
+        if (cp_find_node(ref(m), g1.cstr()) < 0) {
+            var pgi: int = -1;
+            cp_instantiate_pattern(ref(m), g1.cstr(), 0, ref(pgi));
+        }
+        gi = gi + 1;
     }
 
     var compiler: String;

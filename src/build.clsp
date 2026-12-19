@@ -29,13 +29,6 @@ class CpOptions {
     }
 }
 
-func cp_argv_push(var v: ref Vec<String>, const s: ref char) -> void {
-    var item: String;
-    item.init((long)strlen(s) + 1);
-    item.set(s);
-    v.push(item);
-}
-
 func cp_append_quoted(var out: ref String, const s: ref char) -> void {
     out.append_char('"');
     out.append_cstr(s);
@@ -102,18 +95,27 @@ func cp_prepare_command(const m: ref CpManifest, const n: ref CpNode, const root
         var ri: long = 0;
         while (ri < n.run_argv.len()) {
             var a2: String = n.run_argv.get(ri);
+            var ex: String;
+            ex.init((long)a2.len() + 256);
+            cp_expand_auto_vars(a2.cstr(), n, ref(ex));
             var copy: String;
-            copy.init((long)a2.len() + 1);
-            copy.set(a2.cstr());
+            copy.init((long)ex.len() + 1);
+            copy.set(ex.cstr());
             argv.push(copy);
             if (ri > 0) { cmd.append_char(' '); }
-            cp_append_quoted(cmd, a2.cstr());
+            cp_append_quoted(cmd, ex.cstr());
+            ex.free();
             ri = ri + 1;
         }
     } else {
         var s: int = 0;
         var ig: int = 0;
         cp_parse_recipe_prefix(n.run.cstr(), ref(s), ref(ig), cmd);
+        var ex2: String;
+        ex2.init((long)cmd.len() + 256);
+        cp_expand_auto_vars(cmd.cstr(), n, ref(ex2));
+        cmd.set(ex2.cstr());
+        ex2.free();
         deref(silent) = s;
         deref(ignore) = ig;
     }

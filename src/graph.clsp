@@ -9,16 +9,6 @@ func cp_exe_ext() -> ref char {
 #endif
 }
 
-func cp_find_node(const m: ref CpManifest, const name: ref char) -> int {
-    var i: long = 0;
-    while (i < m.nodes.len()) {
-        var n: CpNode = m.nodes.get(i);
-        if (strcmp(n.name.cstr(), name) == 0) { return (int)i; }
-        i = i + 1;
-    }
-    return -1;
-}
-
 func cp_collect_clsp(const dir: ref char, const prefix: ref char, var out: ref Vec<String>,
                      const depth: int) -> void {
     if (depth > 32) { return; }
@@ -153,15 +143,21 @@ func cp_resolve_graph(var m: ref CpManifest, var err: ref String) -> int {
     var i: long = 0;
     while (i < m.nodes.len()) {
         var n: CpNode = m.nodes.get(i);
-        n.dep_nodes.clear();
-        n.order_nodes.clear();
-        n.post_nodes.clear();
-        n.order_names.clear();
+        if (n.from_rule == 0) {
+            n.dep_nodes.clear();
+            n.order_nodes.clear();
+            n.post_nodes.clear();
+            n.order_names.clear();
+        }
 
         var di: long = 0;
         while (di < n.deps.len()) {
             var d: String = n.deps.get(di);
             var idx: int = cp_find_node(m, d.cstr());
+            if (idx < 0) {
+                var pi0: int = -1;
+                if (cp_instantiate_pattern(m, d.cstr(), 0, ref(pi0)) != 0) { idx = pi0; }
+            }
             if (idx >= 0) {
                 cp_add_unique_int(ref(n.dep_nodes), idx);
             } else if (cm_path_exists(d.cstr()) != 0) {
@@ -181,6 +177,10 @@ func cp_resolve_graph(var m: ref CpManifest, var err: ref String) -> int {
         while (oi < n.order_deps.len()) {
             var od: String = n.order_deps.get(oi);
             var oidx: int = cp_find_node(m, od.cstr());
+            if (oidx < 0) {
+                var po: int = -1;
+                if (cp_instantiate_pattern(m, od.cstr(), 0, ref(po)) != 0) { oidx = po; }
+            }
             if (oidx >= 0) {
                 cp_add_unique_int(ref(n.order_nodes), oidx);
                 cp_add_unique(ref(n.order_names), od.cstr());
@@ -218,6 +218,34 @@ func cp_resolve_graph(var m: ref CpManifest, var err: ref String) -> int {
         if (n.kind == CP_NODE_TASK || n.outputs.len() == 0) { n.phony = 1; }
         m.nodes.set(i, n);
         i = i + 1;
+    }
+    /* Prerequisite names for automatic variables ($<, $^). Pattern nodes
+     * already recorded the substituted pattern inputs in declaration order. */
+    var fi: long = 0;
+    while (fi < m.nodes.len()) {
+        var fn: CpNode = m.nodes.get(fi);
+        if (fn.from_rule == 0) {
+            fn.prereq_names.clear();
+            var pi2: long = 0;
+            while (pi2 < fn.inputs.len()) {
+                var inp: String = fn.inputs.get(pi2);
+                cp_argv_push(ref(fn.prereq_names), inp.cstr());
+                pi2 = pi2 + 1;
+            }
+            var di2: long = 0;
+            while (di2 < fn.dep_nodes.len()) {
+                var dn: CpNode = m.nodes.get(fn.dep_nodes.get(di2));
+                if (dn.outputs.len() > 0) {
+                    var do0: String = dn.outputs.get(0);
+                    cp_argv_push(ref(fn.prereq_names), do0.cstr());
+                } else {
+                    cp_argv_push(ref(fn.prereq_names), dn.name.cstr());
+                }
+                di2 = di2 + 1;
+            }
+            m.nodes.set(fi, fn);
+        }
+        fi = fi + 1;
     }
     return 1;
 }

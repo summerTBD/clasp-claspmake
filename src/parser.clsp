@@ -117,7 +117,10 @@ func cp_parse_manifest(const path: ref char, var m: ref CpManifest, var err: ref
                 have_rule = 1;
                 section = 5;
             } else {
-                cp_set_err(err, "unknown section", sec.cstr());
+                err.clear();
+                err.append_cstr("unknown section [");
+                err.append_cstr(sec.cstr());
+                err.append_cstr("]");
                 fclose(fp);
                 return 0;
             }
@@ -263,7 +266,14 @@ func cp_parse_manifest(const path: ref char, var m: ref CpManifest, var err: ref
                 }
                 one.free_vec();
             } else {
-                cp_set_err(err, "unknown task/target key", key.cstr());
+                err.clear();
+                err.append_cstr("unknown [");
+                if (cur_node.kind == CP_NODE_TASK) { err.append_cstr("task"); }
+                else { err.append_cstr("target"); }
+                err.append_char('.');
+                err.append_cstr(cur_node.name.cstr());
+                err.append_cstr("] key: ");
+                err.append_cstr(key.cstr());
                 fclose(fp);
                 return 0;
             }
@@ -289,7 +299,11 @@ func cp_parse_manifest(const path: ref char, var m: ref CpManifest, var err: ref
                 cp_unquote_inplace(ref(val));
                 cur_rule.desc.set(val.cstr());
             } else {
-                cp_set_err(err, "unknown rule key", key.cstr());
+                err.clear();
+                err.append_cstr("unknown [rule.");
+                err.append_cstr(cur_rule.target.cstr());
+                err.append_cstr("] key: ");
+                err.append_cstr(key.cstr());
                 fclose(fp);
                 return 0;
             }

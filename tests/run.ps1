@@ -62,7 +62,7 @@ function Lines {
 }
 
 $r = Invoke-Tool $root @('--version')
-Check 'version' ($r.Code -eq 0 -and $r.Out -match '0\.2\.0-m2') "code=$($r.Code) out=$($r.Out)"
+Check 'version' ($r.Code -eq 0 -and $r.Out -match 'claspmake 0\.3\.0') "code=$($r.Code) out=$($r.Out)"
 $r = Invoke-Tool $root @('--help')
 Check 'help' ($r.Code -eq 0 -and $r.Out -match '--list' -and $r.Out -match '--keep-going') "code=$($r.Code)"
 
@@ -87,6 +87,17 @@ if (Test-Path (Join-Path $one 'Claspfile')) {
 # Full manifest: sections, multiline arrays, argv run, rule, includes.
 # ---------------------------------------------------------------------------
 $d = Join-Path $work 'full'
+Write-Text (Join-Path $d 'shared.clasp') @'
+[task.shared]
+desc = "from shared"
+run = @echo shared
+'@
+Write-Text (Join-Path $d 'more.clasp') @'
+[target.more]
+desc = "from more"
+outputs = ["more.out"]
+run = @echo more
+'@
 Write-Text (Join-Path $d 'Claspfile') @'
 # hash comment
 // slash comment
@@ -382,7 +393,7 @@ Check 'error_unknown_section' ($r.Code -ne 0 -and $r.Out -match 'unknown section
 $bad = Join-Path $work 'bad-key'
 Write-Text (Join-Path $bad 'Claspfile') "[task.a]`nwat = 1`n"
 $r = Invoke-Tool $bad @('--list')
-Check 'error_unknown_key' ($r.Code -ne 0 -and $r.Out -match 'unknown task/target key') "code=$($r.Code) out=$($r.Out)"
+Check 'error_unknown_key' ($r.Code -ne 0 -and $r.Out -match 'unknown \[task\.a\] key: wat') "code=$($r.Code) out=$($r.Out)"
 
 $bad = Join-Path $work 'bad-array'
 Write-Text (Join-Path $bad 'Claspfile') "[task.a]`ndeps = [`n  `"x`"`n"

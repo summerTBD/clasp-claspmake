@@ -187,6 +187,23 @@ func cp_set_err(var err: ref String, const msg: ref char, const detail: ref char
     }
 }
 
+func cp_argv_push(var v: ref Vec<String>, const s: ref char) -> void {
+    var item: String;
+    item.init((long)strlen(s) + 1);
+    item.set(s);
+    v.push(item);
+}
+
+func cp_find_node(const m: ref CpManifest, const name: ref char) -> int {
+    var i: long = 0;
+    while (i < m.nodes.len()) {
+        var n: CpNode = m.nodes.get(i);
+        if (strcmp(n.name.cstr(), name) == 0) { return (int)i; }
+        i = i + 1;
+    }
+    return -1;
+}
+
 func cp_path_join(const dir: ref char, const name: ref char, var out: ref String) -> void {
     out.clear();
     if (dir == null || dir[0] == 0) {
