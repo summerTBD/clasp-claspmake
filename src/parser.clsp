@@ -1,0 +1,321 @@
+#pragma once
+/* claspmake (clasp implementation) — Claspfile line parser (M1).
+ * Mirrors the C++ reference parser: sections, key = value, quoted scalars,
+ * single/multi-line arrays, comments, [rule.PATTERN], include specs. */
+
+func cp_add_includes(var m: ref CpManifest, const base: ref char, const raw: ref char) -> void {
+    var files: Vec<String>;
+    files.init(4);
+    cp_parse_array(raw, ref(files));
+    var i: long = 0;
+    while (i < files.len()) {
+        var f: String = files.get(i);
+        var inc: CpInclude;
+        inc.init(f.cstr(), base);
+        m.includes.push(inc);
+        f.free();
+        i = i + 1;
+    }
+    files.free_vec();
+}
+
+func cp_parse_manifest(const path: ref char, var m: ref CpManifest, var err: ref String) -> int {
+    var fp: ref void = fopen(path, "rb");
+    if (fp == null) {
+        cp_set_err(err, "cannot open", path);
+        return 0;
+    }
+    var buf: char[4096];
+    var line: String;
+    line.init(256);
+    var sec: String;
+    sec.init(64);
+    var dir: String;
+    dir.init(128);
+    cp_path_dirname(path, ref(dir));
+
+    /* 0 = top before first section, 1 = vars, 2 = package, 3 = build,
+     * 4 = task/target node, 5 = rule, 6 = include. */
+    var section: int = 0;
+    var cur_node: CpNode;
+    var have_node: int = 0;
+    var cur_rule: CpRule;
+    var have_rule: int = 0;
+
+    while (fgets(buf, 4096, fp) != null) {
+        line.set(buf);
+        cp_trim_inplace(ref(line));
+        if (line.len() <= 0) { continue; }
+        var lc: ref char = line.cstr();
+        if (lc[0] == '#') { continue; }
+        if (lc[0] == '/' && lc[1] == '/') { continue; }
+
+        if (lc[0] == '[' && lc[(int)line.len() - 1] == ']') {
+            if (have_node != 0) {
+                m.nodes.push(cur_node);
+                have_node = 0;
+            }
+            if (have_rule != 0) {
+                m.rules.push(cur_rule);
+                have_rule = 0;
+            }
+            cp_set_range(ref(sec), line.cstr(), 1, (int)line.len() - 1);
+            cp_trim_inplace(ref(sec));
+            if (strcmp(sec.cstr(), "vars") == 0) {
+                section = 1;
+            } else if (strcmp(sec.cstr(), "package") == 0 || strcmp(sec.cstr(), "project") == 0) {
+                if (m.seen_package != 0) {
+                    cp_set_err(err, "duplicate [package] section", null);
+                    fclose(fp);
+                    return 0;
+                }
+                m.seen_package = 1;
+                m.has_package = 1;
+                section = 2;
+            } else if (strcmp(sec.cstr(), "build") == 0) {
+                section = 3;
+            } else if (strcmp(sec.cstr(), "include") == 0) {
+                section = 6;
+            } else if (cp_starts_with(sec.cstr(), "task.") != 0 || cp_starts_with(sec.cstr(), "task ") != 0) {
+                var nm: String;
+                nm.init(64);
+                cp_set_range(ref(nm), sec.cstr(), 5, (int)sec.len());
+                cp_trim_inplace(ref(nm));
+                if (nm.is_empty()) {
+                    cp_set_err(err, "empty target/task name", null);
+                    fclose(fp);
+                    return 0;
+                }
+                cur_node.init(nm.cstr(), CP_NODE_TASK);
+                have_node = 1;
+                section = 4;
+            } else if (cp_starts_with(sec.cstr(), "target.") != 0 || cp_starts_with(sec.cstr(), "target ") != 0) {
+                var nm2: String;
+                nm2.init(64);
+                cp_set_range(ref(nm2), sec.cstr(), 7, (int)sec.len());
+                cp_trim_inplace(ref(nm2));
+                if (nm2.is_empty()) {
+                    cp_set_err(err, "empty target/task name", null);
+                    fclose(fp);
+                    return 0;
+                }
+                cur_node.init(nm2.cstr(), CP_NODE_TARGET);
+                have_node = 1;
+                section = 4;
+            } else if (cp_starts_with(sec.cstr(), "rule.") != 0 || cp_starts_with(sec.cstr(), "rule ") != 0) {
+                var rn: String;
+                rn.init(64);
+                cp_set_range(ref(rn), sec.cstr(), 5, (int)sec.len());
+                cp_trim_inplace(ref(rn));
+                cp_unquote_inplace(ref(rn));
+                if (rn.is_empty()) {
+                    cp_set_err(err, "empty pattern rule name", null);
+                    fclose(fp);
+                    return 0;
+                }
+                cur_rule.init(rn.cstr());
+                have_rule = 1;
+                section = 5;
+            } else {
+                cp_set_err(err, "unknown section", sec.cstr());
+                fclose(fp);
+                return 0;
+            }
+            continue;
+        }
+
+        var ep: ref char = strchr(line.cstr(), '=');
+        if (ep == null) {
+            cp_set_err(err, "expected key = value", line.cstr());
+            fclose(fp);
+            return 0;
+        }
+        var eq: int = (int)(ep - line.cstr());
+        var key: String;
+        key.init(64);
+        cp_set_range(ref(key), line.cstr(), 0, eq);
+        cp_trim_inplace(ref(key));
+        var val: String;
+        val.init(128);
+        cp_set_range(ref(val), line.cstr(), eq + 1, (int)line.len());
+        cp_trim_inplace(ref(val));
+
+        /* Multi-line array value: keep reading physical lines until brackets close. */
+        if (val.len() > 0 && val.cstr()[0] == '[') {
+            var depth: int = 0;
+            var in_single: int = 0;
+            var in_double: int = 0;
+            var esc: int = 0;
+            cp_scan_brackets(val.cstr(), ref(depth), ref(in_single), ref(in_double), ref(esc));
+            while (depth > 0 && fgets(buf, 4096, fp) != null) {
+                line.set(buf);
+                cp_trim_inplace(ref(line));
+                if (line.len() <= 0) { continue; }
+                var ml: ref char = line.cstr();
+                if (ml[0] == '#') { continue; }
+                if (ml[0] == '/' && ml[1] == '/') { continue; }
+                val.append_char(' ');
+                val.append_cstr(ml);
+                cp_scan_brackets(ml, ref(depth), ref(in_single), ref(in_double), ref(esc));
+            }
+            if (depth != 0) {
+                cp_set_err(err, "unterminated array in manifest", null);
+                fclose(fp);
+                return 0;
+            }
+        }
+
+        if (section == 0) {
+            if (strcmp(key.cstr(), "include") == 0) {
+                cp_add_includes(m, dir.cstr(), val.cstr());
+            } else {
+                cp_set_err(err, "key outside a section", key.cstr());
+                fclose(fp);
+                return 0;
+            }
+        } else if (section == 1) {
+            if (key.is_empty()) {
+                cp_set_err(err, "empty variable name", null);
+                fclose(fp);
+                return 0;
+            }
+            cp_unquote_inplace(ref(val));
+            var v: CpVar;
+            v.init(key.cstr(), val.cstr());
+            m.vars.push(v);
+        } else if (section == 2) {
+            if (strcmp(key.cstr(), "name") == 0) {
+                cp_unquote_inplace(ref(val));
+                m.name.set(val.cstr());
+            } else if (strcmp(key.cstr(), "output") == 0) {
+                cp_unquote_inplace(ref(val));
+                m.output.set(val.cstr());
+            } else if (strcmp(key.cstr(), "link") == 0) {
+                if (strchr(val.cstr(), '[') != null) {
+                    cp_parse_array(val.cstr(), ref(m.link_items));
+                } else {
+                    m.link_items.clear();
+                    cp_unquote_inplace(ref(val));
+                    if (!val.is_empty()) { m.link_items.push(val); }
+                }
+            } else if (strcmp(key.cstr(), "prebuild") == 0) {
+                cp_parse_array(val.cstr(), ref(m.prebuild));
+            } else if (strcmp(key.cstr(), "postbuild") == 0) {
+                cp_parse_array(val.cstr(), ref(m.postbuild));
+            } else if (strcmp(key.cstr(), "inputs") == 0) {
+                cp_parse_array(val.cstr(), ref(m.package_inputs));
+            } else if (strcmp(key.cstr(), "entry") == 0) {
+                cp_unquote_inplace(ref(val));
+                if (strcmp(val.cstr(), "main.clsp") != 0) {
+                    cp_set_err(err, "entry is fixed to main.clsp; remove [package].entry", null);
+                    fclose(fp);
+                    return 0;
+                }
+            } else {
+                cp_set_err(err, "unknown [package] key", key.cstr());
+                fclose(fp);
+                return 0;
+            }
+        } else if (section == 3) {
+            if (strcmp(key.cstr(), "default") == 0) {
+                cp_parse_array(val.cstr(), ref(m.default_goals));
+            } else {
+                cp_set_err(err, "unknown [build] key", key.cstr());
+                fclose(fp);
+                return 0;
+            }
+        } else if (section == 4) {
+            if (have_node == 0) {
+                cp_set_err(err, "key outside a valid task/target", key.cstr());
+                fclose(fp);
+                return 0;
+            }
+            if (strcmp(key.cstr(), "run") == 0) {
+                if (val.len() > 0 && val.cstr()[0] == '[') {
+                    cp_parse_array(val.cstr(), ref(cur_node.run_argv));
+                    cur_node.run.clear();
+                } else {
+                    cp_unquote_inplace(ref(val));
+                    cur_node.run.set(val.cstr());
+                    cur_node.run_argv.clear();
+                }
+                cur_node.has_run = 1;
+            } else if (strcmp(key.cstr(), "deps") == 0) {
+                cp_parse_array(val.cstr(), ref(cur_node.deps));
+            } else if (strcmp(key.cstr(), "order_only") == 0) {
+                cp_parse_array(val.cstr(), ref(cur_node.order_deps));
+            } else if (strcmp(key.cstr(), "desc") == 0) {
+                cp_unquote_inplace(ref(val));
+                cur_node.desc.set(val.cstr());
+            } else if (cur_node.kind == CP_NODE_TARGET && strcmp(key.cstr(), "inputs") == 0) {
+                cp_parse_array(val.cstr(), ref(cur_node.inputs));
+            } else if (cur_node.kind == CP_NODE_TARGET && strcmp(key.cstr(), "outputs") == 0) {
+                cp_parse_array(val.cstr(), ref(cur_node.outputs));
+            } else if (cur_node.kind == CP_NODE_TARGET && strcmp(key.cstr(), "output") == 0) {
+                var one: Vec<String>;
+                one.init(2);
+                cp_parse_array(val.cstr(), ref(one));
+                var oi: long = 0;
+                while (oi < one.len()) {
+                    var os: String = one.get(oi);
+                    cur_node.outputs.push(os);
+                    oi = oi + 1;
+                }
+                one.free_vec();
+            } else {
+                cp_set_err(err, "unknown task/target key", key.cstr());
+                fclose(fp);
+                return 0;
+            }
+        } else if (section == 5) {
+            if (have_rule == 0) {
+                cp_set_err(err, "key outside a valid rule", key.cstr());
+                fclose(fp);
+                return 0;
+            }
+            if (strcmp(key.cstr(), "run") == 0) {
+                if (val.len() > 0 && val.cstr()[0] == '[') {
+                    cp_parse_array(val.cstr(), ref(cur_rule.run_argv));
+                    cur_rule.run.clear();
+                } else {
+                    cp_unquote_inplace(ref(val));
+                    cur_rule.run.set(val.cstr());
+                    cur_rule.run_argv.clear();
+                }
+                cur_rule.has_run = 1;
+            } else if (strcmp(key.cstr(), "inputs") == 0) {
+                cp_parse_array(val.cstr(), ref(cur_rule.inputs));
+            } else if (strcmp(key.cstr(), "desc") == 0) {
+                cp_unquote_inplace(ref(val));
+                cur_rule.desc.set(val.cstr());
+            } else {
+                cp_set_err(err, "unknown rule key", key.cstr());
+                fclose(fp);
+                return 0;
+            }
+        } else if (section == 6) {
+            if (strcmp(key.cstr(), "files") == 0) {
+                cp_add_includes(m, dir.cstr(), val.cstr());
+            } else {
+                cp_set_err(err, "unknown [include] key", key.cstr());
+                fclose(fp);
+                return 0;
+            }
+        } else {
+            cp_set_err(err, "key outside a section", key.cstr());
+            fclose(fp);
+            return 0;
+        }
+    }
+
+    if (have_node != 0) {
+        m.nodes.push(cur_node);
+        have_node = 0;
+    }
+    if (have_rule != 0) {
+        m.rules.push(cur_rule);
+        have_rule = 0;
+    }
+    fclose(fp);
+    return 1;
+}

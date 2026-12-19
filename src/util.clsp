@@ -1,0 +1,164 @@
+#pragma once
+/* claspmake (clasp implementation) — small string/path helpers. */
+
+func cp_is_space(const c: char) -> int {
+    if (c == ' ' || c == '\t' || c == '\r' || c == '\n') { return 1; }
+    return 0;
+}
+
+func cp_trim_inplace(var s: ref String) -> void {
+    var t: ref char = s.cstr();
+    var n: int = (int)s.len();
+    var a: int = 0;
+    while (a < n && cp_is_space(t[a]) != 0) { a = a + 1; }
+    var b: int = n;
+    while (b > a && cp_is_space(t[b - 1]) != 0) { b = b - 1; }
+    if (a >= b) {
+        s.clear();
+        return;
+    }
+    if (a > 0) { memmove(t, t + a, (long)(b - a)); }
+    s.truncate(b - a);
+}
+
+func cp_unquote_inplace(var s: ref String) -> void {
+    var t: ref char = s.cstr();
+    var n: int = (int)s.len();
+    if (n < 2) { return; }
+    var first: char = t[0];
+    var last: char = t[n - 1];
+    if ((first == '"' && last == '"') || (first == '\'' && last == '\'')) {
+        if (n > 2) { memmove(t, t + 1, (long)(n - 2)); }
+        s.truncate(n - 2);
+    }
+}
+
+func cp_starts_with(const s: ref char, const prefix: ref char) -> int {
+    var n: int = (int)strlen(prefix);
+    if (strncmp(s, prefix, (long)n) == 0) { return 1; }
+    return 0;
+}
+
+func cp_set_range(var out: ref String, const s: ref char, const a: int, const b: int) -> void {
+    out.clear();
+    if (b > a) { out.append_bytes(s + a, (long)(b - a)); }
+}
+
+func cp_char_at(const s: ref char, const i: int) -> char {
+    return s[i];
+}
+
+func cp_parse_array(const raw: ref char, var out: ref Vec<String>) -> void {
+    out.clear();
+    var n: int = (int)strlen(raw);
+    if (n == 0) { return; }
+    if (n < 2 || raw[0] != '[' || raw[n - 1] != ']') {
+        var single: String;
+        single.init(n + 1);
+        single.set(raw);
+        cp_trim_inplace(ref(single));
+        cp_unquote_inplace(ref(single));
+        if (!single.is_empty()) { out.push(single); }
+        else { single.free(); }
+        return;
+    }
+    var i: int = 1;
+    while (i + 1 < n) {
+        while (i + 1 < n && (cp_is_space(raw[i]) != 0 || raw[i] == ',')) { i = i + 1; }
+        if (i + 1 >= n) { break; }
+        var item: String;
+        item.init(64);
+        var q: char = raw[i];
+        if (q == '"' || q == '\'') {
+            i = i + 1;
+            while (i + 1 < n && raw[i] != q) {
+                if (raw[i] == '\\' && i + 1 < n) {
+                    i = i + 1;
+                    var c: char = raw[i];
+                    if (c == 'n') { c = '\n'; }
+                    else if (c == 't') { c = '\t'; }
+                    item.append_char(c);
+                } else {
+                    item.append_char(raw[i]);
+                }
+                i = i + 1;
+            }
+            if (i < n && raw[i] == q) { i = i + 1; }
+        } else {
+            while (i + 1 < n && raw[i] != ',') {
+                item.append_char(raw[i]);
+                i = i + 1;
+            }
+        }
+        cp_trim_inplace(ref(item));
+        if (!item.is_empty()) { out.push(item); }
+        else { item.free(); }
+    }
+}
+
+func cp_set_err(var err: ref String, const msg: ref char, const detail: ref char) -> void {
+    err.clear();
+    err.append_cstr(msg);
+    if (detail != null && detail[0] != 0) {
+        err.append_cstr(": ");
+        err.append_cstr(detail);
+    }
+}
+
+func cp_path_join(const dir: ref char, const name: ref char, var out: ref String) -> void {
+    out.clear();
+    if (dir == null || dir[0] == 0) {
+        out.append_cstr(name);
+        return;
+    }
+    out.append_cstr(dir);
+    var n: long = out.len();
+    if (n > 0) {
+        var c: char = out.cstr()[n - 1];
+        if (c != '/' && c != '\\') { out.append_char('/'); }
+    }
+    out.append_cstr(name);
+}
+
+func cp_path_dirname(const path: ref char, var out: ref String) -> void {
+    out.clear();
+    if (path == null) { out.set("."); return; }
+    var n: int = (int)strlen(path);
+    while (n > 1 && (path[n - 1] == '/' || path[n - 1] == '\\')) { n = n - 1; }
+    var i: int = n - 1;
+    while (i >= 0 && path[i] != '/' && path[i] != '\\') { i = i - 1; }
+    if (i < 0) { out.set("."); return; }
+    if (i == 0) { out.set("/"); return; }
+    if (i == 2 && path[1] == ':') {
+        out.append_bytes(path, 3);
+        return;
+    }
+    out.append_bytes(path, (long)i);
+}
+
+/* Track [] nesting outside quoted strings; used for multi-line array values.
+ * State lives in caller-provided refs so one scan can continue on the next line. */
+func cp_scan_brackets(const s: ref char, var depth: ref int, var in_single: ref int,
+                      var in_double: ref int, var esc: ref int) -> void {
+    var i: int = 0;
+    while (s[i] != 0) {
+        var c: char = s[i];
+        if (deref(esc) != 0) { deref(esc) = 0; i = i + 1; continue; }
+        if (deref(in_single) != 0) {
+            if (c == '\'') { deref(in_single) = 0; }
+            i = i + 1;
+            continue;
+        }
+        if (deref(in_double) != 0) {
+            if (c == '\\') { deref(esc) = 1; }
+            else if (c == '"') { deref(in_double) = 0; }
+            i = i + 1;
+            continue;
+        }
+        if (c == '\'') { deref(in_single) = 1; }
+        else if (c == '"') { deref(in_double) = 1; }
+        else if (c == '[') { deref(depth) = deref(depth) + 1; }
+        else if (c == ']') { deref(depth) = deref(depth) - 1; }
+        i = i + 1;
+    }
+}

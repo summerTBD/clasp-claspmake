@@ -1,0 +1,112 @@
+#pragma once
+/* claspmake (clasp implementation) — manifest data model.
+ * M1: parser/model only; mirrors claspmake.cpp's Node/PatternRule/Manifest. */
+
+constexpr CP_NODE_TASK = 0;
+constexpr CP_NODE_TARGET = 1;
+
+class CpVar {
+    key: String;
+    value: String;
+
+    func init(const this: ref CpVar, const k: ref char, const v: ref char) -> void {
+        this.key.init(32);
+        this.key.set(k);
+        this.value.init(64);
+        this.value.set(v);
+    }
+}
+
+class CpNode {
+    name: String;
+    kind: int;
+    desc: String;
+    deps: Vec<String>;
+    order_deps: Vec<String>;
+    inputs: Vec<String>;
+    outputs: Vec<String>;
+    run: String;
+    run_argv: Vec<String>;
+    has_run: int;
+
+    func init(const this: ref CpNode, const n: ref char, const k: int) -> void {
+        this.name.init(64);
+        this.name.set(n);
+        this.kind = k;
+        this.desc.init(64);
+        this.deps.init(4);
+        this.order_deps.init(4);
+        this.inputs.init(4);
+        this.outputs.init(4);
+        this.run.init(64);
+        this.run_argv.init(4);
+        this.has_run = 0;
+    }
+}
+
+class CpRule {
+    target: String;
+    inputs: Vec<String>;
+    run: String;
+    run_argv: Vec<String>;
+    has_run: int;
+    desc: String;
+
+    func init(const this: ref CpRule, const t: ref char) -> void {
+        this.target.init(64);
+        this.target.set(t);
+        this.inputs.init(4);
+        this.run.init(64);
+        this.run_argv.init(4);
+        this.has_run = 0;
+        this.desc.init(64);
+    }
+}
+
+class CpInclude {
+    raw: String;
+    base: String;
+
+    func init(const this: ref CpInclude, const r: ref char, const b: ref char) -> void {
+        this.raw.init(64);
+        this.raw.set(r);
+        this.base.init(128);
+        this.base.set(b);
+    }
+}
+
+class CpManifest {
+    has_package: int;
+    seen_package: int;
+    name: String;
+    output: String;
+    link: String;
+    link_items: Vec<String>;
+    prebuild: Vec<String>;
+    postbuild: Vec<String>;
+    package_inputs: Vec<String>;
+    package_output: String;
+    vars: Vec<CpVar>;
+    nodes: Vec<CpNode>;
+    rules: Vec<CpRule>;
+    includes: Vec<CpInclude>;
+    default_goals: Vec<String>;
+
+    func init(const this: ref CpManifest) -> void {
+        this.has_package = 0;
+        this.seen_package = 0;
+        this.name.init(64);
+        this.output.init(128);
+        this.link.init(128);
+        this.link_items.init(4);
+        this.prebuild.init(4);
+        this.postbuild.init(4);
+        this.package_inputs.init(4);
+        this.package_output.init(128);
+        this.vars.init(16);
+        this.nodes.init(8);
+        this.rules.init(4);
+        this.includes.init(4);
+        this.default_goals.init(4);
+    }
+}

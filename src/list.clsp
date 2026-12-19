@@ -1,0 +1,130 @@
+#pragma once
+/* claspmake (clasp implementation) — M1 text output for --list. */
+
+func cp_print_vec(const v: ref Vec<String>) -> void {
+    var i: long = 0;
+    while (i < v.len()) {
+        var s: String = v.get(i);
+        if (i > 0) { printf(", "); }
+        printf("%s", s.cstr());
+        i = i + 1;
+    }
+}
+
+func cp_print_manifest(const manifest_path: ref char, var m: ref CpManifest) -> void {
+    printf("clasp-claspmake 0.1.0-m1\n");
+    printf("manifest: %s\n", manifest_path);
+
+    if (m.has_package != 0) {
+        printf("[package]\n");
+        printf("  name = %s\n", m.name.cstr());
+        printf("  output = %s\n", m.output.cstr());
+        if (m.link_items.len() > 0) {
+            printf("  link: ");
+            cp_print_vec(ref(m.link_items));
+            printf("\n");
+        }
+        if (m.prebuild.len() > 0) {
+            printf("  prebuild: ");
+            cp_print_vec(ref(m.prebuild));
+            printf("\n");
+        }
+        if (m.postbuild.len() > 0) {
+            printf("  postbuild: ");
+            cp_print_vec(ref(m.postbuild));
+            printf("\n");
+        }
+        if (m.package_inputs.len() > 0) {
+            printf("  inputs: ");
+            cp_print_vec(ref(m.package_inputs));
+            printf("\n");
+        }
+    }
+
+    if (m.vars.len() > 0) {
+        printf("[vars]\n");
+        var vi: long = 0;
+        while (vi < m.vars.len()) {
+            var v: CpVar = m.vars.get(vi);
+            printf("  %s = %s\n", v.key.cstr(), v.value.cstr());
+            vi = vi + 1;
+        }
+    }
+
+    printf("targets:\n");
+    var i: long = 0;
+    while (i < m.nodes.len()) {
+        var n: CpNode = m.nodes.get(i);
+        var kind: ref char = "target";
+        if (n.kind == CP_NODE_TASK) { kind = "task"; }
+        printf("  %-16s %-8s %s\n", n.name.cstr(), kind, n.desc.cstr());
+        if (n.deps.len() > 0) {
+            printf("    deps: ");
+            cp_print_vec(ref(n.deps));
+            printf("\n");
+        }
+        if (n.order_deps.len() > 0) {
+            printf("    order_only: ");
+            cp_print_vec(ref(n.order_deps));
+            printf("\n");
+        }
+        if (n.inputs.len() > 0) {
+            printf("    inputs: ");
+            cp_print_vec(ref(n.inputs));
+            printf("\n");
+        }
+        if (n.outputs.len() > 0) {
+            printf("    outputs: ");
+            cp_print_vec(ref(n.outputs));
+            printf("\n");
+        }
+        if (n.run.is_empty() == false) {
+            printf("    run: %s\n", n.run.cstr());
+        }
+        if (n.run_argv.len() > 0) {
+            printf("    argv: ");
+            cp_print_vec(ref(n.run_argv));
+            printf("\n");
+        }
+        i = i + 1;
+    }
+
+    if (m.rules.len() > 0) {
+        printf("rules:\n");
+        var ri: long = 0;
+        while (ri < m.rules.len()) {
+            var r: CpRule = m.rules.get(ri);
+            printf("  %-16s pattern %s\n", r.target.cstr(), r.desc.cstr());
+            if (r.inputs.len() > 0) {
+                printf("    inputs: ");
+                cp_print_vec(ref(r.inputs));
+                printf("\n");
+            }
+            if (r.run.is_empty() == false) {
+                printf("    run: %s\n", r.run.cstr());
+            }
+            if (r.run_argv.len() > 0) {
+                printf("    argv: ");
+                cp_print_vec(ref(r.run_argv));
+                printf("\n");
+            }
+            ri = ri + 1;
+        }
+    }
+
+    if (m.includes.len() > 0) {
+        printf("includes:\n");
+        var ii: long = 0;
+        while (ii < m.includes.len()) {
+            var inc: CpInclude = m.includes.get(ii);
+            printf("  %s  (base: %s)\n", inc.raw.cstr(), inc.base.cstr());
+            ii = ii + 1;
+        }
+    }
+
+    if (m.default_goals.len() > 0) {
+        printf("default: ");
+        cp_print_vec(ref(m.default_goals));
+        printf("\n");
+    }
+}

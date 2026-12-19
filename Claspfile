@@ -1,0 +1,12 @@
+# claspmake_clsp bootstrap manifest (uses the C++ claspmake 0.3.0 as bootstrap).
+# Windows: clasp make test / clasp make build
+# Linux:   sh build-linux.sh && pwsh -NoProfile -File tests/run.ps1
+
+[task.build]
+desc = "build clasp-based claspmake M1 with build.ps1"
+run = pwsh -NoProfile -File build.ps1
+
+[task.test]
+desc = "build and run M1 parser tests"
+deps = ["build"]
+run = pwsh -NoProfile -File tests/run.ps1

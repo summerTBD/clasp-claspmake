@@ -1,0 +1,6 @@
+work/
+bin/
+*.ll
+*.i
+*.imp
+tests/work/
