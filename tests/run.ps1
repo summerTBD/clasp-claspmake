@@ -69,12 +69,12 @@ Check 'help' ($r.Code -eq 0 -and $r.Out -match '--list' -and $r.Out -match '--ke
 # ---------------------------------------------------------------------------
 # Real workspace manifests (present only in the local workspace checkout).
 # ---------------------------------------------------------------------------
-$easedit = Join-Path (Split-Path -Parent $root) 'Easedit'
-if (Test-Path (Join-Path $easedit 'Claspfile')) {
-    $r = Invoke-Tool $easedit @('--list')
-    Check 'easedit_list_package' ($r.Code -eq 0 -and $r.Out -match 'name = easedit' -and $r.Out -match 'prebuild: prepare' -and $r.Out -match '_Easedit/bin/easedit\.exe') "code=$($r.Code) out=$($r.Out)"
-    Check 'easedit_list_tasks_and_build' ($r.Out -match 'prepare\s+task' -and $r.Out -match 'test\s+task' -and $r.Out -match 'deps: build' -and $r.Out -match 'build\s+package' -and $r.Out -match 'deps: prepare') "out=$($r.Out)"
-    Check 'easedit_vars_expanded' ($r.Out -match 'dev_root = E:/Dev_Evens' -and $r.Out -match 'lua_root = E:/Dev_Evens/_Lua/lua-5\.5\.1') "out=$($r.Out)"
+$quill = Join-Path (Split-Path -Parent $root) 'Quill'
+if (Test-Path (Join-Path $quill 'Claspfile')) {
+    $r = Invoke-Tool $quill @('--list')
+    Check 'quill_list_package' ($r.Code -eq 0 -and $r.Out -match 'name = quill' -and $r.Out -match 'prebuild: prepare' -and $r.Out -match '_Quill/bin/quill\.exe') "code=$($r.Code) out=$($r.Out)"
+    Check 'quill_list_tasks_and_build' ($r.Out -match 'prepare\s+task' -and $r.Out -match 'test\s+task' -and $r.Out -match 'deps: build' -and $r.Out -match 'build\s+package' -and $r.Out -match 'deps: prepare') "out=$($r.Out)"
+    Check 'quill_vars_expanded' ($r.Out -match 'dev_root = E:/Dev_Evens' -and $r.Out -match 'lua_root = E:/Dev_Evens/_Lua/lua-5\.5\.1') "out=$($r.Out)"
 }
 
 $one = 'D:\ACM\__clasp\_1'

@@ -18,7 +18,7 @@
 - CLI：`--list`、`--version`、`--help`、`-f/--file`、`-C/--directory`；
 - `--list` 输出 vars/package/targets/rules/includes/default；
 - 错误诊断：未知 section/key、重复 `[package]`、未闭合数组、缺清单/文件、空名称等；
-- 已实际读取并列出 Easedit 和 `_1` 的 Claspfile。
+- 已实际读取并列出 Quill 和 `_1` 的 Claspfile。
 
 - M2 已完成：
   - 变量展开 `${name}` / `${env:NAME}` / `${env:NAME:-default}` / `${root}` / `${os}` /
@@ -46,9 +46,9 @@
   - 公开仓库 `https://github.com/summerTBD/clasp-claspmake`，Linux（Ubuntu 24.04）和
     Windows（windows-2022）两个 CI 工作流都会 checkout `summerTBD/clasp`、构建 `clasp`
     和 clasp 版 claspmake，然后运行自有回归和 53 项兼容回归；
-  - Linux CI：自有测试 **44 / 44**（依赖本地 Easedit/`_1` 的 4 项在 CI 自动跳过）、
+  - Linux CI：自有测试 **44 / 44**（依赖本地 Quill/`_1` 的 4 项在 CI 自动跳过）、
     兼容测试 **53 / 53** 全过；Windows CI 同样 **44 / 44** + **53 / 53**；
-  - Windows 实机构建：clasp 版 claspmake 实际构建并测试 Easedit（43 / 43）
+  - Windows 实机构建：clasp 版 claspmake 实际构建并测试 Quill（70 / 70）
     和 `_1`（输出 16）；
   - 已把 clasp 版二进制安装到 `clasp/claspmake.exe` 作为 `clasp make` 默认转发目标，
     C++ 版 `claspmake/claspmake.exe` 保留作回退。
@@ -73,7 +73,7 @@ pwsh -NoProfile -File tests/run.ps1
 
 ```powershell
 .\bin\claspmake.exe --list
-.\bin\claspmake.exe -C ..\Easedit --list
+.\bin\claspmake.exe -C ..\Quill --list
 ```
 
 当前两套测试均通过：
