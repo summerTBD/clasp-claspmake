@@ -4,6 +4,7 @@
 
 constexpr CP_NODE_TASK = 0;
 constexpr CP_NODE_TARGET = 1;
+constexpr CP_NODE_PACKAGE = 2;
 
 class CpVar {
     key: String;
@@ -28,6 +29,14 @@ class CpNode {
     run: String;
     run_argv: Vec<String>;
     has_run: int;
+    phony: int;
+    from_rule: int;
+    stem: String;
+    dep_nodes: Vec<int>;
+    order_nodes: Vec<int>;
+    post_nodes: Vec<int>;
+    prereq_names: Vec<String>;
+    order_names: Vec<String>;
 
     func init(const this: ref CpNode, const n: ref char, const k: int) -> void {
         this.name.init(64);
@@ -41,6 +50,14 @@ class CpNode {
         this.run.init(64);
         this.run_argv.init(4);
         this.has_run = 0;
+        this.phony = 0;
+        this.from_rule = 0;
+        this.stem.init(32);
+        this.dep_nodes.init(4);
+        this.order_nodes.init(4);
+        this.post_nodes.init(4);
+        this.prereq_names.init(4);
+        this.order_names.init(4);
     }
 }
 

@@ -1,0 +1,229 @@
+#pragma once
+/* claspmake (clasp implementation) — variable expansion (M2). */
+
+func cp_set_var(var m: ref CpManifest, const k: ref char, const v: ref char) -> void {
+    var i: long = 0;
+    while (i < m.vars.len()) {
+        var vp: CpVar = m.vars.get(i);
+        if (strcmp(vp.key.cstr(), k) == 0) {
+            vp.value.set(v);
+            m.vars.set(i, vp);
+            return;
+        }
+        i = i + 1;
+    }
+    var nv: CpVar;
+    nv.init(k, v);
+    m.vars.push(nv);
+}
+
+func cp_expand_value(const raw: ref char, const m: ref CpManifest, const root: ref char,
+                     const depth: int, var out: ref String, var err: ref String) -> int {
+    if (depth > 32) {
+        cp_set_err(err, "variable expansion too deep (cycle?)", null);
+        return 0;
+    }
+    out.clear();
+    var i: int = 0;
+    while (raw[i] != 0) {
+        if (raw[i] != '$') {
+            out.append_char(raw[i]);
+            i = i + 1;
+            continue;
+        }
+        if (raw[i + 1] == '$') {
+            out.append_char('$');
+            i = i + 2;
+            continue;
+        }
+        if (raw[i + 1] != '{') {
+            out.append_char('$');
+            i = i + 1;
+            continue;
+        }
+        var endp: ref char = strchr(raw + i + 2, '}');
+        if (endp == null) {
+            cp_set_err(err, "unterminated ${...} in manifest value", null);
+            return 0;
+        }
+        var end: int = (int)(endp - raw);
+        var token: String;
+        token.init(64);
+        cp_set_range(ref(token), raw, i + 2, end);
+        if (strcmp(token.cstr(), "root") == 0) {
+            out.append_cstr(root);
+        } else if (strcmp(token.cstr(), "os") == 0) {
+#ifdef _WIN32
+            out.append_cstr("windows");
+#else
+            out.append_cstr("linux");
+#endif
+        } else if (strcmp(token.cstr(), "exe_ext") == 0) {
+#ifdef _WIN32
+            out.append_cstr(".exe");
+#else
+            out.append_cstr("");
+#endif
+        } else if (cp_starts_with(token.cstr(), "env:") != 0) {
+            var spec: String;
+            spec.init(64);
+            cp_set_range(ref(spec), token.cstr(), 4, (int)token.len());
+            var sep: int = cp_find_sub(spec.cstr(), ":-");
+            var name: String;
+            name.init(64);
+            if (sep >= 0) { cp_set_range(ref(name), spec.cstr(), 0, sep); }
+            else { name.set(spec.cstr()); }
+            var ev: ref char = getenv(name.cstr());
+            if (ev != null && ev[0] != 0) {
+                out.append_cstr(ev);
+            } else if (sep >= 0) {
+                var def: String;
+                def.init(64);
+                cp_set_range(ref(def), spec.cstr(), sep + 2, (int)spec.len());
+                var tmp: String;
+                tmp.init(64);
+                if (cp_expand_value(def.cstr(), m, root, depth + 1, ref(tmp), err) == 0) { return 0; }
+                out.append_cstr(tmp.cstr());
+            } else {
+                cp_set_err(err, "environment variable is not set", name.cstr());
+                token.free();
+                spec.free();
+                name.free();
+                return 0;
+            }
+            spec.free();
+            name.free();
+        } else {
+            var found: int = 0;
+            var j: long = 0;
+            while (j < m.vars.len()) {
+                var vp: CpVar = m.vars.get(j);
+                if (strcmp(vp.key.cstr(), token.cstr()) == 0) {
+                    var tmp2: String;
+                    tmp2.init(64);
+                    if (cp_expand_value(vp.value.cstr(), m, root, depth + 1, ref(tmp2), err) == 0) {
+                        token.free();
+                        return 0;
+                    }
+                    out.append_cstr(tmp2.cstr());
+                    tmp2.free();
+                    found = 1;
+                    break;
+                }
+                j = j + 1;
+            }
+            if (found == 0) {
+                var ev2: ref char = getenv(token.cstr());
+                if (ev2 != null && ev2[0] != 0) {
+                    out.append_cstr(ev2);
+                } else {
+                    cp_set_err(err, "undefined variable", token.cstr());
+                    token.free();
+                    return 0;
+                }
+            }
+        }
+        token.free();
+        i = end + 1;
+    }
+    return 1;
+}
+
+func cp_expand_string(var s: ref String, const m: ref CpManifest, const root: ref char,
+                      var err: ref String) -> int {
+    var tmp: String;
+    tmp.init((long)s.len() + 16);
+    if (cp_expand_value(s.cstr(), m, root, 0, ref(tmp), err) == 0) { return 0; }
+    s.set(tmp.cstr());
+    tmp.free();
+    return 1;
+}
+
+func cp_expand_list(var v: ref Vec<String>, const m: ref CpManifest, const root: ref char,
+                    var err: ref String) -> int {
+    var out: Vec<String>;
+    out.init(v.len() + 1);
+    var i: long = 0;
+    while (i < v.len()) {
+        var item: String = v.get(i);
+        var ex: String;
+        ex.init((long)item.len() + 16);
+        if (cp_expand_value(item.cstr(), m, root, 0, ref(ex), err) == 0) { return 0; }
+        if (!ex.is_empty()) { out.push(ex); }
+        else { ex.free(); }
+        i = i + 1;
+    }
+    v.clear();
+    var j: long = 0;
+    while (j < out.len()) {
+        var item2: String = out.get(j);
+        v.push(item2);
+        j = j + 1;
+    }
+    out.free_vec();
+    return 1;
+}
+
+func cp_join_link(const items: ref Vec<String>, var out: ref String) -> void {
+    out.clear();
+    var i: long = 0;
+    while (i < items.len()) {
+        var item: String = items.get(i);
+        if (!item.is_empty()) {
+            if (out.len() > 0) { out.append_char(' '); }
+            if (cp_contains_char(item.cstr(), ' ') != 0 || cp_contains_char(item.cstr(), '\t') != 0) {
+                out.append_char('"');
+                out.append_cstr(item.cstr());
+                out.append_char('"');
+            } else {
+                out.append_cstr(item.cstr());
+            }
+        }
+        i = i + 1;
+    }
+}
+
+func cp_expand_manifest(var m: ref CpManifest, const root: ref char, var err: ref String) -> int {
+    /* 1. Expand variable values. Recursive lookup handles forward references. */
+    var vi: long = 0;
+    while (vi < m.vars.len()) {
+        var vp: CpVar = m.vars.get(vi);
+        var tmp: String;
+        tmp.init((long)vp.value.len() + 16);
+        if (cp_expand_value(vp.value.cstr(), m, root, 0, ref(tmp), err) == 0) { return 0; }
+        vp.value.set(tmp.cstr());
+        m.vars.set(vi, vp);
+        vi = vi + 1;
+    }
+    /* 2. Package fields. */
+    if (cp_expand_string(ref(m.name), m, root, err) == 0) { return 0; }
+    if (cp_expand_string(ref(m.output), m, root, err) == 0) { return 0; }
+    if (cp_expand_list(ref(m.prebuild), m, root, err) == 0) { return 0; }
+    if (cp_expand_list(ref(m.postbuild), m, root, err) == 0) { return 0; }
+    if (cp_expand_list(ref(m.package_inputs), m, root, err) == 0) { return 0; }
+    if (cp_expand_list(ref(m.link_items), m, root, err) == 0) { return 0; }
+    cp_join_link(ref(m.link_items), ref(m.link));
+
+    /* 3. Node / rule / default fields. */
+    var i: long = 0;
+    while (i < m.nodes.len()) {
+        var n: CpNode = m.nodes.get(i);
+        if (cp_expand_list(ref(n.deps), m, root, err) == 0) { return 0; }
+        if (cp_expand_list(ref(n.order_deps), m, root, err) == 0) { return 0; }
+        if (cp_expand_list(ref(n.inputs), m, root, err) == 0) { return 0; }
+        if (cp_expand_list(ref(n.outputs), m, root, err) == 0) { return 0; }
+        if (cp_expand_string(ref(n.desc), m, root, err) == 0) { return 0; }
+        m.nodes.set(i, n);
+        i = i + 1;
+    }
+    var ri: long = 0;
+    while (ri < m.rules.len()) {
+        var r: CpRule = m.rules.get(ri);
+        if (cp_expand_list(ref(r.inputs), m, root, err) == 0) { return 0; }
+        if (cp_expand_string(ref(r.desc), m, root, err) == 0) { return 0; }
+        m.rules.set(ri, r);
+        ri = ri + 1;
+    }
+    if (cp_expand_list(ref(m.default_goals), m, root, err) == 0) { return 0; }
+    return 1;
+}

@@ -39,6 +39,88 @@ func cp_starts_with(const s: ref char, const prefix: ref char) -> int {
     return 0;
 }
 
+func cp_ends_with(const s: ref char, const suffix: ref char) -> int {
+    var n: int = (int)strlen(s);
+    var m: int = (int)strlen(suffix);
+    if (m > n) { return 0; }
+    if (strcmp(s + n - m, suffix) == 0) { return 1; }
+    return 0;
+}
+
+func cp_contains_char(const s: ref char, const ch: char) -> int {
+    var i: int = 0;
+    while (s[i] != 0) {
+        if (s[i] == ch) { return 1; }
+        i = i + 1;
+    }
+    return 0;
+}
+
+func cp_find_sub(const s: ref char, const sub: ref char) -> int {
+    var n: int = (int)strlen(sub);
+    if (n == 0) { return 0; }
+    var i: int = 0;
+    while (s[i] != 0) {
+        if (strncmp(s + i, sub, (long)n) == 0) { return i; }
+        i = i + 1;
+    }
+    return -1;
+}
+
+func cp_add_unique(var v: ref Vec<String>, const s: ref char) -> void {
+    var i: long = 0;
+    while (i < v.len()) {
+        var item: String = v.get(i);
+        if (strcmp(item.cstr(), s) == 0) { return; }
+        i = i + 1;
+    }
+    var copy: String;
+    copy.init((long)strlen(s) + 1);
+    copy.set(s);
+    v.push(copy);
+}
+
+func cp_vec_contains(const v: ref Vec<String>, const s: ref char) -> int {
+    var i: long = 0;
+    while (i < v.len()) {
+        var item: String = v.get(i);
+        if (strcmp(item.cstr(), s) == 0) { return 1; }
+        i = i + 1;
+    }
+    return 0;
+}
+
+func cp_add_unique_int(var v: ref Vec<int>, const x: int) -> void {
+    var i: long = 0;
+    while (i < v.len()) {
+        if (v.get(i) == x) { return; }
+        i = i + 1;
+    }
+    v.push(x);
+}
+
+func cp_sort_strings(var v: ref Vec<String>) -> void {
+    var n: long = v.len();
+    var i: long = 0;
+    while (i < n) {
+        var min: long = i;
+        var j: long = i + 1;
+        while (j < n) {
+            var a: String = v.get(j);
+            var b: String = v.get(min);
+            if (strcmp(a.cstr(), b.cstr()) < 0) { min = j; }
+            j = j + 1;
+        }
+        if (min != i) {
+            var a2: String = v.get(i);
+            var b2: String = v.get(min);
+            v.set(i, b2);
+            v.set(min, a2);
+        }
+        i = i + 1;
+    }
+}
+
 func cp_set_range(var out: ref String, const s: ref char, const a: int, const b: int) -> void {
     out.clear();
     if (b > a) { out.append_bytes(s + a, (long)(b - a)); }
@@ -118,6 +200,15 @@ func cp_path_join(const dir: ref char, const name: ref char, var out: ref String
         if (c != '/' && c != '\\') { out.append_char('/'); }
     }
     out.append_cstr(name);
+}
+
+func cp_is_abs(const p: ref char) -> int {
+    if (p == null || p[0] == 0) { return 0; }
+    if (p[0] == '/' || p[0] == '\\') { return 1; }
+#ifdef _WIN32
+    if (p[1] == ':') { return 1; }
+#endif
+    return 0;
 }
 
 func cp_path_dirname(const path: ref char, var out: ref String) -> void {

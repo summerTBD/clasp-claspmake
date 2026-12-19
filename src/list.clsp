@@ -12,7 +12,7 @@ func cp_print_vec(const v: ref Vec<String>) -> void {
 }
 
 func cp_print_manifest(const manifest_path: ref char, var m: ref CpManifest) -> void {
-    printf("clasp-claspmake 0.1.0-m1\n");
+    printf("clasp-claspmake 0.2.0-m2\n");
     printf("manifest: %s\n", manifest_path);
 
     if (m.has_package != 0) {
@@ -57,6 +57,7 @@ func cp_print_manifest(const manifest_path: ref char, var m: ref CpManifest) -> 
         var n: CpNode = m.nodes.get(i);
         var kind: ref char = "target";
         if (n.kind == CP_NODE_TASK) { kind = "task"; }
+        else if (n.kind == CP_NODE_PACKAGE) { kind = "package"; }
         printf("  %-16s %-8s %s\n", n.name.cstr(), kind, n.desc.cstr());
         if (n.deps.len() > 0) {
             printf("    deps: ");

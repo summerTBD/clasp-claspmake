@@ -1,0 +1,305 @@
+#pragma once
+/* claspmake (clasp implementation) — package target, graph resolution, clean, compiler lookup. */
+
+func cp_exe_ext() -> ref char {
+#ifdef _WIN32
+    return ".exe";
+#else
+    return "";
+#endif
+}
+
+func cp_find_node(const m: ref CpManifest, const name: ref char) -> int {
+    var i: long = 0;
+    while (i < m.nodes.len()) {
+        var n: CpNode = m.nodes.get(i);
+        if (strcmp(n.name.cstr(), name) == 0) { return (int)i; }
+        i = i + 1;
+    }
+    return -1;
+}
+
+func cp_collect_clsp(const dir: ref char, const prefix: ref char, var out: ref Vec<String>,
+                     const depth: int) -> void {
+    if (depth > 32) { return; }
+    var d: ref void = cm_dir_open(dir);
+    if (d == null) { return; }
+    var name: char[260];
+    var isd: int = 0;
+    while (cm_dir_next(d, name, 260, ref(isd)) == 1) {
+        if (isd != 0) {
+            if (name[0] == '.') { continue; }
+            var sub: String;
+            sub.init(256);
+            cp_path_join(dir, name, ref(sub));
+            var pre: String;
+            pre.init(256);
+            if (prefix[0] == 0) { pre.set(name); }
+            else {
+                pre.append_cstr(prefix);
+                pre.append_char('/');
+                pre.append_cstr(name);
+            }
+            cp_collect_clsp(sub.cstr(), pre.cstr(), out, depth + 1);
+        } else if (cp_ends_with(name, ".clsp") != 0) {
+            var rel: String;
+            rel.init(256);
+            if (prefix[0] == 0) { rel.set(name); }
+            else {
+                rel.append_cstr(prefix);
+                rel.append_char('/');
+                rel.append_cstr(name);
+            }
+            cp_add_unique(out, rel.cstr());
+        }
+    }
+    cm_dir_close(d);
+}
+
+func cp_add_package_target(var m: ref CpManifest, const root: ref char, var err: ref String) -> int {
+    if (m.has_package == 0) { return 1; }
+    if (cp_find_node(m, "build") >= 0) {
+        cp_set_err(err, "[package] defines implicit target 'build', which conflicts with an explicit task/target", null);
+        return 0;
+    }
+    if (m.output.is_empty()) {
+        if (m.name.is_empty()) {
+            cp_set_err(err, "[package] needs output or name", null);
+            return 0;
+        }
+        m.output.set(m.name.cstr());
+        m.output.append_cstr(cp_exe_ext());
+    }
+    if (m.output.is_empty()) {
+        cp_set_err(err, "[package] resolved to an empty output path", null);
+        return 0;
+    }
+    m.package_output.set(m.output.cstr());
+
+    var build: CpNode;
+    build.init("build", CP_NODE_PACKAGE);
+    build.desc.set("build clasp package");
+    build.phony = 0;
+
+    var pi: long = 0;
+    while (pi < m.prebuild.len()) {
+        var item: String = m.prebuild.get(pi);
+        cp_add_unique(ref(build.deps), item.cstr());
+        pi = pi + 1;
+    }
+    var ii: long = 0;
+    while (ii < m.package_inputs.len()) {
+        var item2: String = m.package_inputs.get(ii);
+        cp_add_unique(ref(build.inputs), item2.cstr());
+        ii = ii + 1;
+    }
+    cp_add_unique(ref(build.inputs), "main.clsp");
+    var main_path: String;
+    main_path.init(256);
+    cp_path_join(root, "main.clsp", ref(main_path));
+    if (cm_path_exists(main_path.cstr()) != 0) {
+        var found: Vec<String>;
+        found.init(8);
+        cp_collect_clsp(root, "", ref(found), 0);
+        cp_sort_strings(ref(found));
+        var fi: long = 0;
+        while (fi < found.len()) {
+            var item3: String = found.get(fi);
+            cp_add_unique(ref(build.inputs), item3.cstr());
+            fi = fi + 1;
+        }
+        found.free_vec();
+    }
+    var out0: String = m.output;
+    build.outputs.push(out0);
+    m.nodes.push(build);
+
+    /* Backward compatibility: with [package], run/test tasks build first. */
+    var i: long = 0;
+    while (i < m.nodes.len()) {
+        var n: CpNode = m.nodes.get(i);
+        if (n.kind == CP_NODE_TASK &&
+            (strcmp(n.name.cstr(), "run") == 0 || strcmp(n.name.cstr(), "test") == 0)) {
+            if (cp_vec_contains(ref(n.deps), "build") == 0) {
+                var fresh: Vec<String>;
+                fresh.init(n.deps.len() + 2);
+                var bstr: String;
+                bstr.init(8);
+                bstr.set("build");
+                fresh.push(bstr);
+                var di: long = 0;
+                while (di < n.deps.len()) {
+                    var old: String = n.deps.get(di);
+                    fresh.push(old);
+                    di = di + 1;
+                }
+                n.deps.clear();
+                var dj: long = 0;
+                while (dj < fresh.len()) {
+                    var it2: String = fresh.get(dj);
+                    n.deps.push(it2);
+                    dj = dj + 1;
+                }
+                fresh.free_vec();
+                m.nodes.set(i, n);
+            }
+        }
+        i = i + 1;
+    }
+    return 1;
+}
+
+func cp_resolve_graph(var m: ref CpManifest, var err: ref String) -> int {
+    var i: long = 0;
+    while (i < m.nodes.len()) {
+        var n: CpNode = m.nodes.get(i);
+        n.dep_nodes.clear();
+        n.order_nodes.clear();
+        n.post_nodes.clear();
+        n.order_names.clear();
+
+        var di: long = 0;
+        while (di < n.deps.len()) {
+            var d: String = n.deps.get(di);
+            var idx: int = cp_find_node(m, d.cstr());
+            if (idx >= 0) {
+                cp_add_unique_int(ref(n.dep_nodes), idx);
+            } else if (cm_path_exists(d.cstr()) != 0) {
+                cp_add_unique(ref(n.inputs), d.cstr());
+            } else {
+                err.clear();
+                err.append_cstr("no rule to make target '");
+                err.append_cstr(d.cstr());
+                err.append_cstr("' (needed by '");
+                err.append_cstr(n.name.cstr());
+                err.append_cstr("')");
+                return 0;
+            }
+            di = di + 1;
+        }
+        var oi: long = 0;
+        while (oi < n.order_deps.len()) {
+            var od: String = n.order_deps.get(oi);
+            var oidx: int = cp_find_node(m, od.cstr());
+            if (oidx >= 0) {
+                cp_add_unique_int(ref(n.order_nodes), oidx);
+                cp_add_unique(ref(n.order_names), od.cstr());
+            } else if (cm_path_exists(od.cstr()) != 0) {
+                cp_add_unique(ref(n.order_names), od.cstr());
+            } else {
+                err.clear();
+                err.append_cstr("no rule to make target '");
+                err.append_cstr(od.cstr());
+                err.append_cstr("' (order-only prerequisite of '");
+                err.append_cstr(n.name.cstr());
+                err.append_cstr("')");
+                return 0;
+            }
+            oi = oi + 1;
+        }
+        if (n.kind == CP_NODE_PACKAGE) {
+            var pi: long = 0;
+            while (pi < m.postbuild.len()) {
+                var p: String = m.postbuild.get(pi);
+                var pidx: int = cp_find_node(m, p.cstr());
+                if (pidx < 0) {
+                    cp_set_err(err, "postbuild task/target not found", p.cstr());
+                    return 0;
+                }
+                if (pidx == (int)i) {
+                    cp_set_err(err, "package postbuild cannot reference 'build' itself", null);
+                    return 0;
+                }
+                n.post_nodes.push(pidx);
+                pi = pi + 1;
+            }
+        }
+        n.phony = 0;
+        if (n.kind == CP_NODE_TASK || n.outputs.len() == 0) { n.phony = 1; }
+        m.nodes.set(i, n);
+        i = i + 1;
+    }
+    return 1;
+}
+
+func cp_finalize_manifest(var m: ref CpManifest, const root: ref char, var err: ref String) -> int {
+    if (cp_expand_manifest(m, root, err) == 0) { return 0; }
+    if (cp_add_package_target(m, root, err) == 0) { return 0; }
+    if (cp_resolve_graph(m, err) == 0) { return 0; }
+    return 1;
+}
+
+func cp_do_clean(var m: ref CpManifest) -> int {
+    var paths: Vec<String>;
+    paths.init(8);
+    if (m.has_package != 0) {
+        if (!m.package_output.is_empty()) { cp_add_unique(ref(paths), m.package_output.cstr()); }
+        cp_add_unique(ref(paths), "package.ll");
+    }
+    var i: long = 0;
+    while (i < m.nodes.len()) {
+        var n: CpNode = m.nodes.get(i);
+        var oi: long = 0;
+        while (oi < n.outputs.len()) {
+            var o: String = n.outputs.get(oi);
+            cp_add_unique(ref(paths), o.cstr());
+            oi = oi + 1;
+        }
+        i = i + 1;
+    }
+    if (m.has_package == 0 && paths.len() == 0) {
+        printf("claspmake: no clean task or file outputs to remove\n");
+        return 1;
+    }
+    var failures: int = 0;
+    var pi: long = 0;
+    while (pi < paths.len()) {
+        var p: String = paths.get(pi);
+        if (cm_path_exists(p.cstr()) != 0) {
+            if (cm_remove_file(p.cstr()) != 0) {
+                printf("claspmake: cannot remove '%s'\n", p.cstr());
+                failures = failures + 1;
+            }
+        }
+        pi = pi + 1;
+    }
+    if (failures == 0) { printf("claspmake: cleaned\n"); }
+    if (failures == 0) { return 0; }
+    return 1;
+}
+
+func cp_find_compiler(const self: ref char, var out: ref String) -> void {
+    var env: ref char = getenv("CLASP");
+    if (env != null && env[0] != 0 && cm_path_exists(env) != 0) {
+        out.set(env);
+        return;
+    }
+    var dir: String;
+    dir.init(256);
+    cp_path_dirname(self, ref(dir));
+    var name: String;
+    name.init(32);
+    name.append_cstr("clasp");
+    name.append_cstr(cp_exe_ext());
+    var cand: String;
+    cand.init(256);
+    cp_path_join(dir.cstr(), name.cstr(), ref(cand));
+    if (cm_path_exists(cand.cstr()) != 0) { out.set(cand.cstr()); return; }
+    var parent: String;
+    parent.init(256);
+    cp_path_dirname(dir.cstr(), ref(parent));
+    var sub: String;
+    sub.init(256);
+    cp_path_join(parent.cstr(), "clasp", ref(sub));
+    cp_path_join(sub.cstr(), name.cstr(), ref(cand));
+    if (cm_path_exists(cand.cstr()) != 0) { out.set(cand.cstr()); return; }
+    var cwd: char[4096];
+    if (cm_getcwd(cwd, 4096) != 0) {
+        var cwd_s: String;
+        cwd_s.init(256);
+        cwd_s.set(cwd);
+        cp_path_join(cwd_s.cstr(), name.cstr(), ref(cand));
+        if (cm_path_exists(cand.cstr()) != 0) { out.set(cand.cstr()); return; }
+    }
+    out.set(name.cstr());
+}

@@ -1,0 +1,368 @@
+#pragma once
+/* claspmake (clasp implementation) — M2 dependency-graph executor. */
+
+class CpOptions {
+    show_list: int;
+    show_version: int;
+    show_help: int;
+    dry_run: int;
+    always_make: int;
+    silent: int;
+    keep_going: int;
+    file: String;
+    dir: String;
+    goals: Vec<String>;
+    overrides: Vec<CpVar>;
+
+    func init(const this: ref CpOptions) -> void {
+        this.show_list = 0;
+        this.show_version = 0;
+        this.show_help = 0;
+        this.dry_run = 0;
+        this.always_make = 0;
+        this.silent = 0;
+        this.keep_going = 0;
+        this.file.init(256);
+        this.dir.init(256);
+        this.goals.init(4);
+        this.overrides.init(4);
+    }
+}
+
+func cp_argv_push(var v: ref Vec<String>, const s: ref char) -> void {
+    var item: String;
+    item.init((long)strlen(s) + 1);
+    item.set(s);
+    v.push(item);
+}
+
+func cp_append_quoted(var out: ref String, const s: ref char) -> void {
+    out.append_char('"');
+    out.append_cstr(s);
+    out.append_char('"');
+}
+
+func cp_run_argv(var argv: ref Vec<String>, var exit_code: ref int) -> int {
+    var n: long = argv.len();
+    if (n <= 0) { deref(exit_code) = -1; return -1; }
+    var args: ref ref char = (ref ref char)malloc((n + 1) * sizeof(ref char));
+    if (args == null) { deref(exit_code) = -1; return -1; }
+    var i: long = 0;
+    while (i < n) {
+        var s: String = argv.get(i);
+        args[i] = s.cstr();
+        i = i + 1;
+    }
+    args[n] = (ref char)null;
+    var rc: int = cm_spawn(args, exit_code);
+    free(args);
+    return rc;
+}
+
+func cp_parse_recipe_prefix(const raw: ref char, var silent: ref int, var ignore: ref int,
+                            var out: ref String) -> void {
+    deref(silent) = 0;
+    deref(ignore) = 0;
+    var i: int = 0;
+    while (raw[i] == '@' || raw[i] == '-' || raw[i] == '+') {
+        if (raw[i] == '@') { deref(silent) = 1; }
+        else if (raw[i] == '-') { deref(ignore) = 1; }
+        i = i + 1;
+    }
+    out.set(raw + i);
+    cp_trim_inplace(out);
+}
+
+func cp_prepare_command(const m: ref CpManifest, const n: ref CpNode, const root: ref char,
+                        const compiler: ref char, var silent: ref int, var ignore: ref int,
+                        var argv_mode: ref int, var argv: ref Vec<String>, var cmd: ref String) -> void {
+    deref(silent) = 0;
+    deref(ignore) = 0;
+    deref(argv_mode) = 0;
+    argv.clear();
+    cmd.clear();
+    if (n.kind == CP_NODE_PACKAGE) {
+        cp_argv_push(argv, compiler);
+        cp_argv_push(argv, root);
+        cp_argv_push(argv, "-o");
+        cp_argv_push(argv, m.package_output.cstr());
+        if (!m.link.is_empty()) {
+            cp_argv_push(argv, "--link");
+            cp_argv_push(argv, m.link.cstr());
+        }
+        var ai: long = 0;
+        while (ai < argv.len()) {
+            if (ai > 0) { cmd.append_char(' '); }
+            var a: String = argv.get(ai);
+            cp_append_quoted(cmd, a.cstr());
+            ai = ai + 1;
+        }
+    } else if (n.run_argv.len() > 0) {
+        deref(argv_mode) = 1;
+        var ri: long = 0;
+        while (ri < n.run_argv.len()) {
+            var a2: String = n.run_argv.get(ri);
+            var copy: String;
+            copy.init((long)a2.len() + 1);
+            copy.set(a2.cstr());
+            argv.push(copy);
+            if (ri > 0) { cmd.append_char(' '); }
+            cp_append_quoted(cmd, a2.cstr());
+            ri = ri + 1;
+        }
+    } else {
+        var s: int = 0;
+        var ig: int = 0;
+        cp_parse_recipe_prefix(n.run.cstr(), ref(s), ref(ig), cmd);
+        deref(silent) = s;
+        deref(ignore) = ig;
+    }
+}
+
+func cp_execute_recipe(const m: ref CpManifest, const n: ref CpNode, const root: ref char,
+                       const compiler: ref char, var opt: ref CpOptions,
+                       var ran: ref int, var err: ref String) -> int {
+    deref(ran) = 0;
+    var silent: int = 0;
+    var ignore: int = 0;
+    var argv_mode: int = 0;
+    var argv: Vec<String>;
+    argv.init(8);
+    var cmd: String;
+    cmd.init(256);
+    cp_prepare_command(m, n, root, compiler, ref(silent), ref(ignore), ref(argv_mode), ref(argv), ref(cmd));
+
+    if (cmd.is_empty()) {
+        if (n.phony == 0) {
+            var all_exist: int = 1;
+            var oi: long = 0;
+            while (oi < n.outputs.len()) {
+                var o: String = n.outputs.get(oi);
+                if (cm_path_exists(o.cstr()) == 0) { all_exist = 0; break; }
+                oi = oi + 1;
+            }
+            if (all_exist == 0) {
+                printf("claspmake: no recipe to build '%s'\n", n.name.cstr());
+                return 0;
+            }
+        }
+        return 1;
+    }
+
+    if (opt.dry_run != 0) {
+        if (opt.silent == 0) { printf("claspmake: would run: %s\n", cmd.cstr()); }
+        deref(ran) = 1;
+        return 1;
+    }
+
+    if (opt.silent == 0 && silent == 0) { printf("claspmake: %s\n", cmd.cstr()); }
+
+    var oi2: long = 0;
+    while (oi2 < n.outputs.len()) {
+        var o2: String = n.outputs.get(oi2);
+        var par: String;
+        par.init(256);
+        cp_path_dirname(o2.cstr(), ref(par));
+        if (strcmp(par.cstr(), ".") != 0 && !par.is_empty()) {
+            if (cm_mkdirs(par.cstr()) != 0) {
+                printf("claspmake: cannot create output directory '%s'\n", par.cstr());
+                return 0;
+            }
+        }
+        oi2 = oi2 + 1;
+    }
+
+    var rc: int = -1;
+    if (n.kind == CP_NODE_PACKAGE || argv_mode != 0) {
+        var code: int = -1;
+        var sr: int = cp_run_argv(ref(argv), ref(code));
+        rc = code;
+        if (sr != 0) { rc = -1; }
+    } else {
+        rc = cm_system(cmd.cstr());
+    }
+
+    if (rc != 0) {
+        if (ignore != 0) {
+            printf("claspmake: command failed (rc=%d); ignored\n", rc);
+        } else {
+            if (n.kind == CP_NODE_PACKAGE) { printf("claspmake: clasp compile failed\n"); }
+            else { printf("claspmake: command failed (rc=%d)\n", rc); }
+            return 0;
+        }
+    }
+
+    if (n.phony == 0 && n.outputs.len() > 0) {
+        var oi3: long = 0;
+        while (oi3 < n.outputs.len()) {
+            var o3: String = n.outputs.get(oi3);
+            if (cm_path_exists(o3.cstr()) == 0) {
+                printf("claspmake: recipe for '%s' did not create '%s'\n", n.name.cstr(), o3.cstr());
+                return 0;
+            }
+            oi3 = oi3 + 1;
+        }
+    }
+    deref(ran) = 1;
+    return 1;
+}
+
+func cp_print_cycle(const m: ref CpManifest, var stack: ref Vec<int>, const at: int) -> void {
+    printf("claspmake: dependency cycle: ");
+    var start: long = 0;
+    var i: long = 0;
+    while (i < stack.len()) {
+        if (stack.get(i) == at) { start = i; break; }
+        i = i + 1;
+    }
+    i = start;
+    while (i < stack.len()) {
+        if (i > start) { printf(" -> "); }
+        var n: CpNode = m.nodes.get(stack.get(i));
+        printf("%s", n.name.cstr());
+        i = i + 1;
+    }
+    var an: CpNode = m.nodes.get(at);
+    printf(" -> %s\n", an.name.cstr());
+}
+
+func cp_fail_node(var state: ref Vec<int>, var changed: ref Vec<int>, var stack: ref Vec<int>,
+                  const i: int) -> int {
+    state.set(i, 3);
+    changed.set(i, 0);
+    if (stack.len() > 0 && stack.get(stack.len() - 1) == i) {
+        var dummy: int = stack.pop();
+    }
+    return 0;
+}
+
+func cp_visit(var m: ref CpManifest, var opt: ref CpOptions, var state: ref Vec<int>,
+              var changed: ref Vec<int>, var stack: ref Vec<int>, const root: ref char,
+              const compiler: ref char, const i: int, var err: ref String) -> int {
+    if (state.get(i) == 2) { return 1; }
+    if (state.get(i) == 3) { return 0; }
+    if (state.get(i) == 1) {
+        cp_print_cycle(m, stack, i);
+        return 0;
+    }
+    state.set(i, 1);
+    stack.push(i);
+    var n: CpNode = m.nodes.get(i);
+
+    var dep_changed: int = 0;
+    var dep_failed: int = 0;
+    var k: long = 0;
+    while (k < n.dep_nodes.len()) {
+        var d: int = n.dep_nodes.get(k);
+        if (cp_visit(m, opt, state, changed, stack, root, compiler, d, err) == 0) {
+            if (opt.keep_going == 0) { return 0; }
+            dep_failed = 1;
+        } else if (changed.get(d) != 0) {
+            dep_changed = 1;
+        }
+        k = k + 1;
+    }
+    /* order-only prerequisites are built, but never make this node dirty */
+    var oi: long = 0;
+    while (oi < n.order_nodes.len()) {
+        var od: int = n.order_nodes.get(oi);
+        if (cp_visit(m, opt, state, changed, stack, root, compiler, od, err) == 0) {
+            if (opt.keep_going == 0) { return 0; }
+            dep_failed = 1;
+        }
+        oi = oi + 1;
+    }
+    if (dep_failed != 0) { return cp_fail_node(state, changed, stack, i); }
+
+    var dirty: int = 0;
+    if (n.phony != 0) {
+        dirty = 1;
+    } else {
+        var have_oldest: int = 0;
+        var oldest: long = 0;
+        var missing_output: int = 0;
+        var oi2: long = 0;
+        while (oi2 < n.outputs.len()) {
+            var o: String = n.outputs.get(oi2);
+            var t: long = cm_mtime_ns(o.cstr());
+            if (t < 0) { missing_output = 1; break; }
+            if (have_oldest == 0 || t < oldest) { oldest = t; have_oldest = 1; }
+            oi2 = oi2 + 1;
+        }
+        if (missing_output != 0 || opt.always_make != 0 || dep_changed != 0) {
+            dirty = 1;
+        } else {
+            var ii: long = 0;
+            while (ii < n.inputs.len()) {
+                var in2: String = n.inputs.get(ii);
+                var it: long = cm_mtime_ns(in2.cstr());
+                if (it < 0) {
+                    printf("claspmake: input file not found: '%s' (needed by '%s')\n",
+                           in2.cstr(), n.name.cstr());
+                    return cp_fail_node(state, changed, stack, i);
+                }
+                if (it > oldest) { dirty = 1; break; }
+                ii = ii + 1;
+            }
+            if (dirty == 0) {
+                var di: long = 0;
+                while (di < n.dep_nodes.len()) {
+                    var dn: CpNode = m.nodes.get(n.dep_nodes.get(di));
+                    var doi: long = 0;
+                    while (doi < dn.outputs.len()) {
+                        var do2: String = dn.outputs.get(doi);
+                        var dt: long = cm_mtime_ns(do2.cstr());
+                        if (dt < 0) {
+                            printf("claspmake: output of '%s' not found: '%s'\n",
+                                   dn.name.cstr(), do2.cstr());
+                            return cp_fail_node(state, changed, stack, i);
+                        }
+                        if (dt > oldest) { dirty = 1; break; }
+                        doi = doi + 1;
+                    }
+                    if (dirty != 0) { break; }
+                    di = di + 1;
+                }
+            }
+        }
+    }
+
+    var ran: int = 0;
+    if (dirty != 0) {
+        if (cp_execute_recipe(m, ref(n), root, compiler, opt, ref(ran), err) == 0) {
+            return cp_fail_node(state, changed, stack, i);
+        }
+    }
+
+    state.set(i, 2);
+    var dummy2: int = stack.pop();
+    if (ran != 0) { changed.set(i, 1); }
+    else if (n.phony != 0) { changed.set(i, dep_changed); }
+    else { changed.set(i, 0); }
+
+    if (n.kind == CP_NODE_PACKAGE && ran != 0) {
+        var pi: long = 0;
+        while (pi < n.post_nodes.len()) {
+            if (cp_visit(m, opt, state, changed, stack, root, compiler, n.post_nodes.get(pi), err) == 0) {
+                return 0;
+            }
+            pi = pi + 1;
+        }
+    }
+    return 1;
+}
+
+func cp_build_goal(var m: ref CpManifest, var opt: ref CpOptions, var state: ref Vec<int>,
+                   var changed: ref Vec<int>, var stack: ref Vec<int>, const root: ref char,
+                   const compiler: ref char, const goal: ref char, var err: ref String) -> int {
+    var idx: int = cp_find_node(m, goal);
+    if (idx >= 0) {
+        return cp_visit(m, opt, state, changed, stack, root, compiler, idx, err);
+    }
+    if (cm_path_exists(goal) != 0) {
+        if (opt.silent == 0) { printf("claspmake: '%s' is up to date\n", goal); }
+        return 1;
+    }
+    printf("claspmake: no rule to make target '%s'\n", goal);
+    return 0;
+}
