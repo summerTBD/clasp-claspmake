@@ -1,6 +1,7 @@
 # claspmake (clasp implementation)
 
 [![linux](https://github.com/summerTBD/clasp-claspmake/actions/workflows/linux.yml/badge.svg)](https://github.com/summerTBD/clasp-claspmake/actions/workflows/linux.yml)
+[![windows](https://github.com/summerTBD/clasp-claspmake/actions/workflows/windows.yml/badge.svg)](https://github.com/summerTBD/clasp-claspmake/actions/workflows/windows.yml)
 
 用 clasp 重写 [claspmake](../claspmake/README.md) 的自举项目。目标：同一套 Claspfile 语义和
 53 项黑盒测试，先在 Windows 跑通，再在 Linux CI 用 clasp 版替换 C++ 参考实现。
@@ -42,11 +43,11 @@
   - `--version` 输出 `claspmake 0.3.0`，可直接用 C++ 版的黑盒测试套件验收。
 
 - M4 已完成：
-  - 公开仓库 `https://github.com/summerTBD/clasp-claspmake`，`.github/workflows/linux.yml`
-    在 Ubuntu 24.04 + LLVM 23 上 checkout `summerTBD/clasp`、构建 `clasp`、
-    用 `build-linux.sh` 构建 clasp 版 claspmake，然后运行自有回归和 53 项兼容回归；
+  - 公开仓库 `https://github.com/summerTBD/clasp-claspmake`，Linux（Ubuntu 24.04）和
+    Windows（windows-2022）两个 CI 工作流都会 checkout `summerTBD/clasp`、构建 `clasp`
+    和 clasp 版 claspmake，然后运行自有回归和 53 项兼容回归；
   - Linux CI：自有测试 **44 / 44**（依赖本地 Easedit/`_1` 的 4 项在 CI 自动跳过）、
-    兼容测试 **53 / 53** 全过；
+    兼容测试 **53 / 53** 全过；Windows CI 同样 **44 / 44** + **53 / 53**；
   - Windows 实机构建：clasp 版 claspmake 实际构建并测试 Easedit（43 / 43）
     和 `_1`（输出 16）；
   - 已把 clasp 版二进制安装到 `clasp/claspmake.exe` 作为 `clasp make` 默认转发目标，
